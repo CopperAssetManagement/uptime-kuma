@@ -1,0 +1,65 @@
+name: Gitleaks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: Scan pull request commits with Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - name: Set up Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v gitleaks >/dev/null 2>&1; then
+            ver="$(gitleaks version 2>/dev/null || true)"
+            if [ "$ver" = "8.18.4" ] || [ "$ver" = "v8.18.4" ]; then
+              echo "gitleaks $ver already installed"
+              exit 0
+            fi
+          fi
+          dir=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXXXX")
+          curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 \
+            -o "$dir/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz
+          echo "ba6dbb656933921c775ee5a2d1c13a91046e7952e9d919f9bac4cec61d628e7d  $dir/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+          chmod 755 "$dir/gitleaks"
+          rm -f "$dir/gitleaks.tar.gz"
+          echo "$dir" >> "$GITHUB_PATH"
+          "$dir/gitleaks" version
+      - name: Scan pull request commits with Gitleaks
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "${PR_BASE_SHA}^{commit}" || { echo "Missing PR base commit ${PR_BASE_SHA} in local checkout" >&2; exit 1; }
+          git cat-file -e "${PR_HEAD_SHA}^{commit}" || { echo "Missing PR head commit ${PR_HEAD_SHA} in local checkout" >&2; exit 1; }
+          args=(detect --source . --no-banner --redact --log-opts="${PR_BASE_SHA}..${PR_HEAD_SHA}")
+          cfg=""
+          trap 'rm -f "$cfg"' EXIT
+          if [ ! -f .gitleaks.toml ] && git cat-file -e HEAD:.gitleaks.toml 2>/dev/null; then
+            cfg=$(mktemp "$RUNNER_TEMP/gitleaks.XXXXXX.toml")
+            git show HEAD:.gitleaks.toml > "$cfg"
+            args+=(--config "$cfg")
+          fi
+          gitleaks "${args[@]}"
