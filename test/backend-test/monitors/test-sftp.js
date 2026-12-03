@@ -17,8 +17,26 @@ const { STATUS_CODE } = sshUtils.sftp;
 // ---------------------------------------------------------------------------
 // Host / client key material — generated once for the entire test suite
 // ---------------------------------------------------------------------------
-const HOST_KEY = sshUtils.generateKeyPairSync("ed25519").private;
-const clientKeyPair = sshUtils.generateKeyPairSync("ed25519");
+/**
+ * Generate an Ed25519 key pair that ssh2's own OpenSSH parser accepts.
+ * ssh2's generateKeyPairSync("ed25519") occasionally emits a private key
+ * that ssh2's parseKey rejects as "Malformed OpenSSH private key".
+ * @returns {{ private: Buffer, public: Buffer }} Parseable Ed25519 key pair
+ */
+function generateParseableEd25519KeyPair() {
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const pair = sshUtils.generateKeyPairSync("ed25519");
+        const parsedPrivate = sshUtils.parseKey(pair.private);
+        const parsedPublic = sshUtils.parseKey(pair.public);
+        if (!(parsedPrivate instanceof Error) && !(parsedPublic instanceof Error)) {
+            return pair;
+        }
+    }
+    throw new Error("Failed to generate a parseable Ed25519 key pair after 20 attempts");
+}
+
+const HOST_KEY = generateParseableEd25519KeyPair().private;
+const clientKeyPair = generateParseableEd25519KeyPair();
 /** PEM-encoded private key string to pass as monitor.sshPrivateKey */
 const CLIENT_PRIVATE_KEY = clientKeyPair.private.toString("utf8");
 const parsedClientPubKey = sshUtils.parseKey(clientKeyPair.public);
