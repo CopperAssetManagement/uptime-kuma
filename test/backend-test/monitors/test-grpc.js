@@ -25,26 +25,32 @@ message EchoResponse {
 }
 `;
 
+let protoSeq = 0;
+
 /**
- * Create a gRPC server for testing
- * @param {number} port Port to listen on
+ * Create a gRPC server for testing on an OS-assigned ephemeral port
  * @param {object} methodHandlers Object with method handlers
- * @returns {Promise<grpc.Server>} gRPC server instance
+ * @returns {Promise<{ server: grpc.Server, port: number }>} gRPC server instance and bound port
  */
-async function createTestGrpcServer(port, methodHandlers) {
-    // Write proto to temp file
+async function createTestGrpcServer(methodHandlers) {
+    // Write proto to a unique temp file
     const tmpDir = os.tmpdir();
-    const protoPath = path.join(tmpDir, `test-${port}.proto`);
+    const protoPath = path.join(tmpDir, `test-grpc-${process.pid}-${++protoSeq}.proto`);
     fs.writeFileSync(protoPath, testProto);
 
-    // Load proto file
-    const packageDefinition = protoLoader.loadSync(protoPath, {
-        keepCase: true,
-        longs: String,
-        enums: String,
-        defaults: true,
-        oneofs: true,
-    });
+    let packageDefinition;
+    try {
+        // Load proto file
+        packageDefinition = protoLoader.loadSync(protoPath, {
+            keepCase: true,
+            longs: String,
+            enums: String,
+            defaults: true,
+            oneofs: true,
+        });
+    } finally {
+        fs.rmSync(protoPath, { force: true });
+    }
     const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
     const testPackage = protoDescriptor.test;
 
@@ -62,14 +68,12 @@ async function createTestGrpcServer(port, methodHandlers) {
     });
 
     return new Promise((resolve, reject) => {
-        server.bindAsync(`0.0.0.0:${port}`, grpc.ServerCredentials.createInsecure(), (err) => {
+        server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (err, boundPort) => {
             if (err) {
                 reject(err);
             } else {
                 server.start();
-                // Clean up temp file
-                fs.unlinkSync(protoPath);
-                resolve(server);
+                resolve({ server, port: boundPort });
             }
         });
     });
@@ -82,8 +86,7 @@ describe(
     },
     () => {
         test("check() sets status to UP when keyword is found in response", async () => {
-            const port = 50051;
-            const server = await createTestGrpcServer(port, {
+            const { server, port } = await createTestGrpcServer({
                 Echo: (call, callback) => {
                     callback(null, { message: "Hello World with SUCCESS keyword" });
                 },
@@ -91,7 +94,7 @@ describe(
 
             const grpcMonitor = new GrpcKeywordMonitorType();
             const monitor = {
-                grpcUrl: `localhost:${port}`,
+                grpcUrl: `127.0.0.1:${port}`,
                 grpcProtobuf: testProto,
                 grpcServiceName: "test.TestService",
                 grpcMethod: "echo",
@@ -118,8 +121,7 @@ describe(
         });
 
         test("check() rejects when keyword is not found in response", async () => {
-            const port = 50052;
-            const server = await createTestGrpcServer(port, {
+            const { server, port } = await createTestGrpcServer({
                 Echo: (call, callback) => {
                     callback(null, { message: "Hello World without the expected keyword" });
                 },
@@ -127,7 +129,7 @@ describe(
 
             const grpcMonitor = new GrpcKeywordMonitorType();
             const monitor = {
-                grpcUrl: `localhost:${port}`,
+                grpcUrl: `127.0.0.1:${port}`,
                 grpcProtobuf: testProto,
                 grpcServiceName: "test.TestService",
                 grpcMethod: "echo",
@@ -155,8 +157,7 @@ describe(
         });
 
         test("check() rejects when inverted keyword is present in response", async () => {
-            const port = 50053;
-            const server = await createTestGrpcServer(port, {
+            const { server, port } = await createTestGrpcServer({
                 Echo: (call, callback) => {
                     callback(null, { message: "Response with ERROR keyword" });
                 },
@@ -164,7 +165,7 @@ describe(
 
             const grpcMonitor = new GrpcKeywordMonitorType();
             const monitor = {
-                grpcUrl: `localhost:${port}`,
+                grpcUrl: `127.0.0.1:${port}`,
                 grpcProtobuf: testProto,
                 grpcServiceName: "test.TestService",
                 grpcMethod: "echo",
@@ -192,8 +193,7 @@ describe(
         });
 
         test("check() sets status to UP when inverted keyword is not present in response", async () => {
-            const port = 50054;
-            const server = await createTestGrpcServer(port, {
+            const { server, port } = await createTestGrpcServer({
                 Echo: (call, callback) => {
                     callback(null, { message: "Response without error keyword" });
                 },
@@ -201,7 +201,7 @@ describe(
 
             const grpcMonitor = new GrpcKeywordMonitorType();
             const monitor = {
-                grpcUrl: `localhost:${port}`,
+                grpcUrl: `127.0.0.1:${port}`,
                 grpcProtobuf: testProto,
                 grpcServiceName: "test.TestService",
                 grpcMethod: "echo",
@@ -253,10 +253,9 @@ describe(
         });
 
         test("check() truncates long response messages in error output", async () => {
-            const port = 50055;
             const longMessage = "A".repeat(100) + " with SUCCESS keyword";
 
-            const server = await createTestGrpcServer(port, {
+            const { server, port } = await createTestGrpcServer({
                 Echo: (call, callback) => {
                     callback(null, { message: longMessage });
                 },
@@ -264,7 +263,7 @@ describe(
 
             const grpcMonitor = new GrpcKeywordMonitorType();
             const monitor = {
-                grpcUrl: `localhost:${port}`,
+                grpcUrl: `127.0.0.1:${port}`,
                 grpcProtobuf: testProto,
                 grpcServiceName: "test.TestService",
                 grpcMethod: "echo",
