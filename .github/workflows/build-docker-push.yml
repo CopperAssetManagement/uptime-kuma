@@ -2,8 +2,8 @@ name: Build Docker Push Image
 
 on:
   schedule:
-    # Runs at 2:00 AM UTC on the 1st of every month
-    - cron: "0 2 1 * *"
+    # Runs at 11:55 UTC on the 1st of every month (05:55 CST / 06:55 CDT)
+    - cron: "55 11 1 * *"
   workflow_dispatch: # Allow manual trigger
 
 permissions: {}
