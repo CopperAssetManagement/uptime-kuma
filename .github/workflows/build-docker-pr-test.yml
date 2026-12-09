@@ -2,8 +2,8 @@ name: Build PR Test Docker Image
 
 on:
   schedule:
-    # Runs at 2:00 AM UTC on the 1st of every month
-    - cron: "0 2 1 * *"
+    # Runs at 11:51 UTC on the 1st of every month (05:51 CST / 06:51 CDT)
+    - cron: "51 11 1 * *"
   workflow_dispatch: # Allow manual trigger
 
 permissions: {}

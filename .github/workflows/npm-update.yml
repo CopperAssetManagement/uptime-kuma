@@ -3,7 +3,7 @@ name: NPM Update
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 0 * * *" # Run daily at midnight UTC
+    - cron: "35 11 * * *" # Run daily at 11:35 UTC (05:35 CST / 06:35 CDT)
 
 permissions:
   contents: write

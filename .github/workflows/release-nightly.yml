@@ -2,8 +2,8 @@ name: Nightly Release
 
 on:
   schedule:
-    # Runs at 2:00 AM UTC every day
-    - cron: "0 2 * * *"
+    # Runs at 11:47 UTC every day (05:47 CST / 06:47 CDT)
+    - cron: "47 11 * * *"
   workflow_dispatch: # Allow manual trigger
 
 permissions: {}
