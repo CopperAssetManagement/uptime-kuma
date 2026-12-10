@@ -1,4 +1,4 @@
-const { describe, test } = require("node:test");
+const { after, before, describe, test } = require("node:test");
 const assert = require("node:assert");
 const { MSSQLServerContainer } = require("@testcontainers/mssqlserver");
 const { MssqlMonitorType } = require("../../../server/monitor-types/mssql");
@@ -27,9 +27,24 @@ describe(
         skip: !!process.env.CI && (process.platform !== "linux" || process.arch !== "x64"),
     },
     () => {
-        test("check() sets status to UP when MSSQL server is reachable", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
+        /** @type {import("@testcontainers/mssqlserver").StartedMSSQLServerContainer | undefined} */
+        let container;
+        /** @type {string | undefined} */
+        let connectionString;
 
+        before(async () => {
+            const mssql = await createAndStartMSSQLContainer();
+            container = mssql.container;
+            connectionString = mssql.connectionString;
+        });
+
+        after(async () => {
+            if (container) {
+                await container.stop();
+            }
+        });
+
+        test("check() sets status to UP when MSSQL server is reachable", async () => {
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -41,12 +56,8 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await mssqlMonitor.check(monitor, heartbeat, {});
-                assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await mssqlMonitor.check(monitor, heartbeat, {});
+            assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
         });
 
         test("check() rejects when MSSQL server is not reachable", async () => {
@@ -72,8 +83,6 @@ describe(
         });
 
         test("check() sets status to UP when custom query returns single value", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -86,17 +95,11 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await mssqlMonitor.check(monitor, heartbeat, {});
-                assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await mssqlMonitor.check(monitor, heartbeat, {});
+            assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
         });
 
         test("check() sets status to UP when custom query result meets condition", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -117,17 +120,11 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await mssqlMonitor.check(monitor, heartbeat, {});
-                assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await mssqlMonitor.check(monitor, heartbeat, {});
+            assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
         });
 
         test("check() rejects when custom query result does not meet condition", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -148,20 +145,14 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await assert.rejects(
-                    mssqlMonitor.check(monitor, heartbeat, {}),
-                    new Error("Query result did not meet the specified conditions (99)")
-                );
-                assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await assert.rejects(
+                mssqlMonitor.check(monitor, heartbeat, {}),
+                new Error("Query result did not meet the specified conditions (99)")
+            );
+            assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
         });
 
         test("check() rejects when query returns no results with conditions", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -182,20 +173,14 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await assert.rejects(
-                    mssqlMonitor.check(monitor, heartbeat, {}),
-                    new Error("Database connection/query failed: Query returned no results")
-                );
-                assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await assert.rejects(
+                mssqlMonitor.check(monitor, heartbeat, {}),
+                new Error("Database connection/query failed: Query returned no results")
+            );
+            assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
         });
 
         test("check() rejects when query returns multiple rows with conditions", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -216,20 +201,14 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await assert.rejects(
-                    mssqlMonitor.check(monitor, heartbeat, {}),
-                    new Error("Database connection/query failed: Multiple values were found, expected only one value")
-                );
-                assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await assert.rejects(
+                mssqlMonitor.check(monitor, heartbeat, {}),
+                new Error("Database connection/query failed: Multiple values were found, expected only one value")
+            );
+            assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
         });
 
         test("check() rejects when query returns multiple columns with conditions", async () => {
-            const { container, connectionString } = await createAndStartMSSQLContainer();
-
             const mssqlMonitor = new MssqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -250,15 +229,11 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await assert.rejects(
-                    mssqlMonitor.check(monitor, heartbeat, {}),
-                    new Error("Database connection/query failed: Multiple columns were found, expected only one value")
-                );
-                assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await assert.rejects(
+                mssqlMonitor.check(monitor, heartbeat, {}),
+                new Error("Database connection/query failed: Multiple columns were found, expected only one value")
+            );
+            assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
         });
     }
 );

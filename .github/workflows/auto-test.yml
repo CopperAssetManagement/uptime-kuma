@@ -26,8 +26,6 @@ jobs:
         node: [20, 24]
         # Also test non-LTS, but only on Ubuntu.
         include:
-          - os: ubuntu-22.04
-            node: 25
           # The fork's image runs Node 26 (docker/debian-base.dockerfile).
           - os: ubuntu-22.04
             node: 26
