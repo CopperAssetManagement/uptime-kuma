@@ -49,11 +49,18 @@ async function testMqtt(
     };
 
     let active = true;
+    let publishTimer;
     const testMqttClient = mqtt.connect(brokerConnectionString);
     testMqttClient.on("connect", () => {
         testMqttClient.subscribe(monitorTopic, (error) => {
             if (!error && active) {
+                // Re-publish periodically until check() subscribes and consumes a message.
                 testMqttClient.publish(publishTopic, receivedMessage);
+                publishTimer = setInterval(() => {
+                    if (active) {
+                        testMqttClient.publish(publishTopic, receivedMessage);
+                    }
+                }, 250);
             }
         });
     });
@@ -62,6 +69,7 @@ async function testMqtt(
         await mqttMonitorType.check(monitor, heartbeat, {});
     } finally {
         active = false;
+        clearInterval(publishTimer);
         await new Promise((resolve) => testMqttClient.end(false, {}, resolve));
     }
     return heartbeat;
