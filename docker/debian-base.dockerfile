@@ -1,4 +1,4 @@
-# The fork builds its own base on this one Node image (estate Node line 26),
+# The fork builds its own base on this one Node image (Node 26, Active LTS; single version source for workflows and Dockerfile),
 # pinned by digest.
 ARG NODE_IMAGE=docker.io/library/node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
 

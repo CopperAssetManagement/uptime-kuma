@@ -12,7 +12,26 @@ on:
 permissions: {}
 
 jobs:
+  fork-node:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      major: ${{ steps.read.outputs.major }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docker/debian-base.dockerfile
+      - id: read
+        run: |
+          major="$(sed -nE 's/^ARG NODE_IMAGE=docker\.io\/library\/node:([0-9]+)-.*/\1/p' docker/debian-base.dockerfile)"
+          test -n "$major"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+
   auto-test:
+    needs: fork-node
     if: github.event.pull_request.draft != true
     runs-on: ${{ matrix.os }}
     permissions:
@@ -26,9 +45,9 @@ jobs:
         node: [20, 24]
         # Also test non-LTS, but only on Ubuntu.
         include:
-          # The fork's image runs Node 26 (docker/debian-base.dockerfile).
+          # Derived from docker/debian-base.dockerfile pinned NODE_IMAGE.
           - os: ubuntu-22.04
-            node: 26
+            node: ${{ fromJSON(needs.fork-node.outputs.major) }}
 
     steps:
       - run: git config --global core.autocrlf false # Mainly for Windows

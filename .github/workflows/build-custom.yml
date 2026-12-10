@@ -80,9 +80,11 @@ jobs:
           image="${REGISTRY}/${IMAGE_NAME}:pr-check"
           mkdir -p "${RUNNER_TEMP}/kuma-data"
           echo '{"type":"sqlite"}' > "${RUNNER_TEMP}/kuma-data/db-config.json"
-          docker run --rm --entrypoint node "${image}" -e '
+          fork_node_major="$(sed -nE 's/^ARG NODE_IMAGE=docker\.io\/library\/node:([0-9]+)-.*/\1/p' docker/debian-base.dockerfile)"
+          test -n "${fork_node_major}"
+          docker run --rm --entrypoint node -e "EXPECTED_NODE_MAJOR=${fork_node_major}" "${image}" -e '
             console.log(process.version, require("/app/package.json").version);
-            if (!process.version.startsWith("v26.")) { process.exit(1); }'
+            if (!process.version.startsWith("v" + process.env.EXPECTED_NODE_MAJOR + ".")) { process.exit(1); }'
           docker run -d --name kuma-check -p 127.0.0.1:3001:3001 -v "${RUNNER_TEMP}/kuma-data:/app/data" "${image}"
           for _ in $(seq 1 90); do
             if curl -fsS --max-time 5 'http://127.0.0.1:3001/socket.io/?EIO=4&transport=polling' | grep -q '^0'; then
