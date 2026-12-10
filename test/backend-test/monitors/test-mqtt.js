@@ -1,13 +1,18 @@
-const { describe, test } = require("node:test");
+const { after, before, describe, test } = require("node:test");
 const assert = require("node:assert");
 const { HiveMQContainer } = require("@testcontainers/hivemq");
 const mqtt = require("mqtt");
 const { MqttMonitorType } = require("../../../server/monitor-types/mqtt");
 const { UP, PENDING } = require("../../../src/util");
 
+/** @type {import("@testcontainers/hivemq").StartedHiveMQContainer | undefined} */
+let hiveMQContainer;
+/** @type {string | undefined} */
+let brokerConnectionString;
+
 /**
- * Runs an MQTT test with the
- * @param  {string} mqttSuccessMessage the message that the monitor expects
+ * Runs an MQTT test against the shared HiveMQ broker container.
+ * @param {string} mqttSuccessMessage the message that the monitor expects
  * @param {null|"keyword"|"json-query"} mqttCheckType the type of check we perform
  * @param {string} receivedMessage what message is received from the mqtt channel
  * @param {string} monitorTopic which MQTT topic is monitored (wildcards are allowed)
@@ -23,14 +28,12 @@ async function testMqtt(
     publishTopic = "test",
     conditions = null
 ) {
-    const hiveMQContainer = await new HiveMQContainer().start();
-    const connectionString = hiveMQContainer.getConnectionString();
     const mqttMonitorType = new MqttMonitorType();
     const monitor = {
         jsonPath: "firstProp", // always return firstProp for the json-query monitor
-        hostname: connectionString.split(":", 2).join(":"),
+        hostname: brokerConnectionString.split(":", 2).join(":"),
         mqttTopic: monitorTopic,
-        port: connectionString.split(":")[2],
+        port: brokerConnectionString.split(":")[2],
         mqttUsername: null,
         mqttPassword: null,
         mqttWebsocketPath: null, // for WebSocket connections
@@ -45,10 +48,11 @@ async function testMqtt(
         status: PENDING,
     };
 
-    const testMqttClient = mqtt.connect(hiveMQContainer.getConnectionString());
+    let active = true;
+    const testMqttClient = mqtt.connect(brokerConnectionString);
     testMqttClient.on("connect", () => {
         testMqttClient.subscribe(monitorTopic, (error) => {
-            if (!error) {
+            if (!error && active) {
                 testMqttClient.publish(publishTopic, receivedMessage);
             }
         });
@@ -57,8 +61,8 @@ async function testMqtt(
     try {
         await mqttMonitorType.check(monitor, heartbeat, {});
     } finally {
-        testMqttClient.end();
-        hiveMQContainer.stop();
+        active = false;
+        await new Promise((resolve) => testMqttClient.end(false, {}, resolve));
     }
     return heartbeat;
 }
@@ -66,10 +70,19 @@ async function testMqtt(
 describe(
     "MqttMonitorType",
     {
-        concurrency: 4,
         skip: !!process.env.CI && (process.platform !== "linux" || process.arch !== "x64"),
     },
     () => {
+        before(async () => {
+            hiveMQContainer = await new HiveMQContainer().start();
+            brokerConnectionString = hiveMQContainer.getConnectionString();
+        });
+
+        after(async () => {
+            if (hiveMQContainer) {
+                await hiveMQContainer.stop();
+            }
+        });
         test("check() sets status to UP when keyword is found in message (type=default)", async () => {
             const heartbeat = await testMqtt("KEYWORD", null, "-> KEYWORD <-");
             assert.strictEqual(heartbeat.status, UP);
@@ -106,25 +119,27 @@ describe(
             assert.strictEqual(heartbeat.msg, "Topic: a/b/c/d/e; Message: -> KEYWORD <-");
         });
 
-        test("check() rejects with timeout when topic does not match", async () => {
-            await assert.rejects(
-                testMqtt("keyword will not be checked anyway", null, "message", "x/y/z", "a/b/c"),
-                new Error("Timeout, Message not received")
-            );
-        });
+        describe("timeouts", { concurrency: 3 }, () => {
+            test("check() rejects with timeout when topic does not match", async () => {
+                await assert.rejects(
+                    testMqtt("keyword will not be checked anyway", null, "message", "x/y/z", "a/b/c"),
+                    new Error("Timeout, Message not received")
+                );
+            });
 
-        test("check() rejects with timeout when # wildcard is not last character", async () => {
-            await assert.rejects(
-                testMqtt("", null, "# should be last character", "#/c", "a/b/c"),
-                new Error("Timeout, Message not received")
-            );
-        });
+            test("check() rejects with timeout when # wildcard is not last character", async () => {
+                await assert.rejects(
+                    testMqtt("", null, "# should be last character", "#/c", "a/b/c"),
+                    new Error("Timeout, Message not received")
+                );
+            });
 
-        test("check() rejects with timeout when + wildcard topic does not match", async () => {
-            await assert.rejects(
-                testMqtt("", null, "message", "x/+/z", "a/b/c"),
-                new Error("Timeout, Message not received")
-            );
+            test("check() rejects with timeout when + wildcard topic does not match", async () => {
+                await assert.rejects(
+                    testMqtt("", null, "message", "x/+/z", "a/b/c"),
+                    new Error("Timeout, Message not received")
+                );
+            });
         });
 
         test("check() sets status to UP when keyword is found in message (type=keyword)", async () => {

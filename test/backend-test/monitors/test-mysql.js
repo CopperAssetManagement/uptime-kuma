@@ -1,4 +1,4 @@
-const { describe, test } = require("node:test");
+const { after, before, describe, test } = require("node:test");
 const assert = require("node:assert");
 const { MariaDbContainer } = require("@testcontainers/mariadb");
 const { MysqlMonitorType } = require("../../../server/monitor-types/mysql");
@@ -25,9 +25,24 @@ describe(
         skip: !!process.env.CI && (process.platform !== "linux" || process.arch !== "x64"),
     },
     () => {
-        test("check() sets status to UP when MariaDB server is reachable", async () => {
-            const { container, connectionString } = await createAndStartMariaDBContainer();
+        /** @type {import("@testcontainers/mariadb").StartedMariaDbContainer | undefined} */
+        let container;
+        /** @type {string | undefined} */
+        let connectionString;
 
+        before(async () => {
+            const mariadb = await createAndStartMariaDBContainer();
+            container = mariadb.container;
+            connectionString = mariadb.connectionString;
+        });
+
+        after(async () => {
+            if (container) {
+                await container.stop();
+            }
+        });
+
+        test("check() sets status to UP when MariaDB server is reachable", async () => {
             const mysqlMonitor = new MysqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -39,12 +54,8 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await mysqlMonitor.check(monitor, heartbeat, {});
-                assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await mysqlMonitor.check(monitor, heartbeat, {});
+            assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
         });
 
         test("check() rejects when MariaDB server is not reachable", async () => {
@@ -70,8 +81,6 @@ describe(
         });
 
         test("check() sets status to UP when custom query result meets condition", async () => {
-            const { container, connectionString } = await createAndStartMariaDBContainer();
-
             const mysqlMonitor = new MysqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -92,17 +101,11 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await mysqlMonitor.check(monitor, heartbeat, {});
-                assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await mysqlMonitor.check(monitor, heartbeat, {});
+            assert.strictEqual(heartbeat.status, UP, `Expected status ${UP} but got ${heartbeat.status}`);
         });
 
         test("check() rejects when custom query result does not meet condition", async () => {
-            const { container, connectionString } = await createAndStartMariaDBContainer();
-
             const mysqlMonitor = new MysqlMonitorType();
             const monitor = {
                 databaseConnectionString: connectionString,
@@ -123,15 +126,11 @@ describe(
                 status: PENDING,
             };
 
-            try {
-                await assert.rejects(
-                    mysqlMonitor.check(monitor, heartbeat, {}),
-                    new Error("Query result did not meet the specified conditions (99)")
-                );
-                assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
-            } finally {
-                await container.stop();
-            }
+            await assert.rejects(
+                mysqlMonitor.check(monitor, heartbeat, {}),
+                new Error("Query result did not meet the specified conditions (99)")
+            );
+            assert.strictEqual(heartbeat.status, PENDING, `Expected status should not be ${heartbeat.status}`);
         });
     }
 );
