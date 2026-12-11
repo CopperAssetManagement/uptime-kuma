@@ -115,7 +115,9 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false # Mainly for Windows
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with: { persist-credentials: false }
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       #    Tempoary disable until we understand TanStack npm supply-chain compromise
       #      - name: Cache/Restore node_modules
@@ -131,6 +133,15 @@ jobs:
           node-version: 20
       - run: npm clean-install --no-fund
       - run: npm run lint:prod
+      - name: Refuse new handwritten lists
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: |
+          py=/usr/bin/python3
+          test -x "$py" || py=python3
+          if ! "$py" -I -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
+          fi
+          node .github/packages/handwritten-list-guard/github.mjs
 
   e2e-test:
     if: github.event.pull_request.draft != true
