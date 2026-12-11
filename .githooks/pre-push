@@ -1,3 +1,40 @@
-#!/bin/sh
-set -eu
-exec git-publication-secrets push "$@"
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git gives the ref updates once, on stdin; every check reads them.
+updates=$(mktemp)
+trap 'rm -f "$updates"' EXIT
+cat > "$updates"
+
+git-publication-secrets push "$@" < "$updates"
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+while IFS= read -r local_git_var; do
+  unset "$local_git_var"
+done < <(git rev-parse --local-env-vars)
+
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha _rest || [ -n "${local_ref:-}" ]; do
+  [ -n "${local_sha:-}" ] && [ "$local_sha" != "$zero" ] || continue  # a deleted ref sends no commits
+  base=""
+  if git -C "$REPO_ROOT" rev-parse --verify --quiet "origin/main^{commit}" >/dev/null 2>&1; then
+    base="$(git -C "$REPO_ROOT" merge-base "$local_sha" origin/main)"
+  elif [ -n "${remote_sha:-}" ] && [ "$remote_sha" != "$zero" ] && git -C "$REPO_ROOT" rev-parse --verify --quiet "${remote_sha}^{commit}" >/dev/null 2>&1; then
+    base="$(git -C "$REPO_ROOT" merge-base "$local_sha" "$remote_sha")"
+  elif git -C "$REPO_ROOT" rev-parse --verify --quiet "main^{commit}" >/dev/null 2>&1 && [ "$(git -C "$REPO_ROOT" rev-parse --verify "main^{commit}")" != "$local_sha" ]; then
+    base="$(git -C "$REPO_ROOT" merge-base "$local_sha" main)"
+  elif git -C "$REPO_ROOT" rev-parse --verify --quiet "${local_sha}~1^{commit}" >/dev/null 2>&1; then
+    base="$(git -C "$REPO_ROOT" rev-parse --verify "${local_sha}~1^{commit}")"
+  fi
+  if [ -z "$base" ]; then
+    echo "pre-push: push refused. step: resolve base commit for $local_sha ($local_ref); error: no base ref found." >&2
+    exit 1
+  fi
+  status=0
+  node "$REPO_ROOT/.github/packages/handwritten-list-guard/scan.mjs" check "$REPO_ROOT" "$local_sha" "$base" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "pre-push: push refused. step: handwritten-list-guard check $local_sha $base ($local_ref); error: exit $status" \
+      "(1 = new handwritten list found, 2 = scan could not run). Fix what it reports above; do not bypass this hook." >&2
+    exit 1
+  fi
+done < "$updates"
