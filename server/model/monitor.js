@@ -763,9 +763,13 @@ class Monitor extends BeanModel {
                         log.debug("monitor", `[${this.name}] msSinceLastBeat = ${msSinceLastBeat}`);
 
                         // If the previous beat was down or pending we use the regular
-                        // beatInterval/retryInterval in the setTimeout further below
+                        // beatInterval/retryInterval in the setTimeout further below.
+                        // A push or beat recorded during maintenance (MAINTENANCE) stays
+                        // valid until the interval expires so ending maintenance does not
+                        // falsely flap the monitor DOWN before the next scheduled push.
+                        const expectedStatus = this.isUpsideDown() ? DOWN : UP;
                         if (
-                            previousBeat.status !== (this.isUpsideDown() ? DOWN : UP) ||
+                            (previousBeat.status !== expectedStatus && previousBeat.status !== MAINTENANCE) ||
                             msSinceLastBeat > beatInterval * 1000 + bufferTime
                         ) {
                             bean.duration = Math.round(msSinceLastBeat / 1000);
