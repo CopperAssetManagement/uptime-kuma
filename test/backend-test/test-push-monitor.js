@@ -10,7 +10,7 @@ const { Notification } = require("../../server/notification");
 const { UptimeCalculator } = require("../../server/uptime-calculator");
 const { Prometheus } = require("../../server/prometheus");
 const { Settings } = require("../../server/settings");
-const { UP, DOWN, PENDING } = require("../../src/util");
+const { UP, DOWN, PENDING, MAINTENANCE } = require("../../src/util");
 const TestDB = require("../mock-testdb");
 
 dayjs.extend(require("dayjs/plugin/utc"));
@@ -529,4 +529,46 @@ describe("Push monitor", () => {
             }
         });
     }
+
+    test("does not mark a push monitor DOWN when a MAINTENANCE beat is still within the interval (PLAT-419)", async () => {
+        await withPushMonitor("maint-within-window", async (monitorID) => {
+            // Mirror production: an already-armed timer fires ~1s later after
+            // a push arrived during maintenance (status = MAINTENANCE, well inside 4s).
+            await seedHeartbeat(monitorID, UP, 0, { secondsAgo: 3, msg: "fresh" });
+            const monitor = await R.findOne("monitor", " id = ? ", [monitorID]);
+            try {
+                await monitor.start(io, { stoppedAtMs: Date.now() });
+                await seedHeartbeat(monitorID, MAINTENANCE, 0, { secondsAgo: 0, msg: "fresh" });
+                await sleep(2500);
+                const rows = await heartbeats(monitorID);
+                assert.strictEqual(
+                    rows.some((row) => row.status === DOWN),
+                    false,
+                    `unexpected DOWN heartbeat after in-window MAINTENANCE beat: ${JSON.stringify(rows.map((r) => [r.status, r.msg]))}`
+                );
+            } finally {
+                await monitor.stop();
+            }
+        }, { interval: 4, retryInterval: 1, maxretries: 0 });
+    });
+
+    test("marks a push monitor DOWN when a MAINTENANCE beat is older than the interval (PLAT-419)", async () => {
+        await withPushMonitor("maint-expired", async (monitorID) => {
+            await seedHeartbeat(monitorID, MAINTENANCE, 0, { secondsAgo: 10, msg: "fresh" });
+            const monitor = await R.findOne("monitor", " id = ? ", [monitorID]);
+            try {
+                await monitor.start(io);
+                await waitFor(
+                    async () => (await heartbeats(monitorID)).some((row) => row.status === DOWN),
+                    5000,
+                    "expired MAINTENANCE beat to transition to DOWN"
+                );
+                const rows = await heartbeats(monitorID);
+                assert.strictEqual(rows[rows.length - 1].status, DOWN);
+                assert.strictEqual(rows[rows.length - 1].msg, "No heartbeat in the time window");
+            } finally {
+                await monitor.stop();
+            }
+        }, { interval: 2, retryInterval: 1, maxretries: 0 });
+    });
 });
